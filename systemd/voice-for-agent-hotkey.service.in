@@ -3,12 +3,16 @@ Description=voice-for-agent double-tap Ctrl hotkey
 Documentation=file://@ROOT_URI@/README.md
 After=graphical-session.target
 PartOf=graphical-session.target
+# Give up after 5 failures in 60s instead of restart-looping (and notifying)
+# forever when hotkey.py cannot start, e.g. after the checkout moved.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
-# Desktop notifications only for service start and stop. Speech itself is silent.
+# Notify on start only. A "stopped" notice fires on every failed restart too,
+# so it turns a crash loop into a stream of notifications.
 ExecStartPre=-/usr/bin/notify-send -a voice-for-agent "voice-for-agent" "Hotkey service started"
-ExecStopPost=-/usr/bin/notify-send -a voice-for-agent "voice-for-agent" "Hotkey service stopped"
 ExecStart="@PYTHON@" -u "@ROOT@/hotkey.py"
 Restart=on-failure
 RestartSec=5

@@ -281,8 +281,14 @@ journalctl --user -u voice-for-agent-hotkey -f
 
 ### Notifications
 
-The service shows one desktop notification when it starts and one when it stops.
+The service shows one desktop notification when it starts. It does not notify
+when it stops, because a "stopped" notice would also fire on every failed
+restart and turn a crash loop into a stream of notifications.
 Speaking shows no notification at all.
+
+If the service cannot start, it retries five times in a minute and then gives
+up instead of looping forever. Run `bash menu.sh status` to see whether the
+installed unit still points at this folder.
 
 The only other notifications are errors, such as "nothing selected or copied",
 because otherwise the hotkey looks broken when there is nothing to read.

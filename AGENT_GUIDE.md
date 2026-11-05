@@ -225,9 +225,15 @@ bash menu.sh service remove
 
 `bash uninstall.sh` also removes it.
 
-Notifications: the unit shows one desktop notification when it starts and one
-when it stops. Speech itself is silent. Errors such as "nothing selected" still
-notify, so a silent hotkey is not mistaken for a broken one.
+Notifications: the unit shows one desktop notification when it starts. It does
+not notify on stop, since that would fire on every failed restart. Speech itself
+is silent. Errors such as "nothing selected" still notify, so a silent hotkey is
+not mistaken for a broken one.
+
+The unit caps restarts at five failures per minute, so a service that cannot
+start gives up instead of notifying every few seconds forever. The usual cause
+is a moved checkout: the unit stores an absolute path. `bash menu.sh status`
+reports whether the installed unit still points at the current folder.
 
 The service needs the `input` group to read `/dev/input`. If the log says
 `no readable /dev/input devices`, tell the user to run:

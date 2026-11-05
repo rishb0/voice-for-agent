@@ -237,6 +237,15 @@ print(value.strip() if isinstance(value, str) and value.strip() else "en_US-ljsp
     else
       echo "INFO: hotkey: not installed (bash menu.sh hotkey install)"
     fi
+    if unit_installed; then
+      if unit_matches_root; then
+        echo "PASS: hotkey unit points at this checkout"
+      else
+        echo "FAIL: hotkey unit points at a different path"
+        echo "      fix: bash menu.sh service install"
+        ok=1
+      fi
+    fi
   fi
 
   echo
@@ -510,6 +519,18 @@ render_unit() {
 
 unit_installed() {
   [ -f "$UNIT_PATH" ]
+}
+
+# The installed unit hardcodes an absolute path, so it breaks when the checkout
+# moves. Compare it against this folder before trusting the service.
+unit_matches_root() {
+  [ -f "$UNIT_PATH" ] || return 1
+  local exec_line
+  exec_line="$(sed -n 's/^ExecStart=//p' "$UNIT_PATH" | head -1)"
+  case "$exec_line" in
+    *"$ROOT/hotkey.py"*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 hotkey_cmd() {
