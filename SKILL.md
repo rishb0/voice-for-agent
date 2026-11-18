@@ -14,6 +14,18 @@ text-to-speech tool for AI agents. The agent writes text; the tool cleans it,
 speaks it, and stops. There is no microphone, speech-to-text, or realtime duplex
 chat.
 
+## Two parts, install only what was asked
+
+| Part | What it gives the user | Installed by |
+|---|---|---|
+| Agent voice | `speak` and `stop_speaking` in chat, plus the CLI | `bash install.sh` and an MCP registration |
+| Desktop hotkey | select text anywhere, tap Ctrl twice, hear it | `bash menu.sh service install` |
+
+`bash install.sh` on its own installs the **agent voice only**. Do not add the
+hotkey, run `sudo`, or change the `input` group unless the user asks for it.
+Adding the hotkey never reinstalls the engine, and `bash menu.sh service remove`
+removes only the hotkey.
+
 ## When to use
 
 Use this skill when the user asks to:
@@ -54,7 +66,7 @@ bash menu.sh status
 ```
 
 If the repository is already cloned somewhere, run `bash install.sh` from that
-checkout instead.
+checkout instead. That installs the agent voice only; the hotkey is separate.
 
 The one-command bootstrap is equivalent:
 
@@ -112,6 +124,15 @@ bash menu.sh toggle
 bash menu.sh stop
 ```
 
+Run `bash menu.sh status` and read the two verdicts separately:
+
+- `CORE:` is the agent voice. `CORE: ready` means chat and CLI speech work.
+- `DESKTOP:` is the hotkey. `DESKTOP: not installed` is normal after a plain
+  install and is not an error.
+
+Use `bash menu.sh status core` and `bash menu.sh status desktop` to check one
+part. `bash menu.sh speaking` reports only whether audio is playing right now.
+
 Other commands:
 
 ```bash
@@ -125,11 +146,17 @@ bash menu.sh config
 
 ## Double-tap Ctrl service
 
+This is the hotkey add-on. Install it only when the user asks for it. The agent
+voice must already be installed.
+
 Install once:
 
 ```bash
 bash menu.sh service install
 ```
+
+Or install the engine and the hotkey in one run with `bash install.sh
+--with-service`. Neither step re-downloads voices.
 
 Control it with `systemctl --user`:
 
@@ -148,6 +175,9 @@ Remove it:
 ```bash
 bash menu.sh service remove
 ```
+
+This removes only the hotkey. The agent voice, `.venv/`, voices, and
+`config.json` stay installed.
 
 Tap `Ctrl` twice to speak the selection or the clipboard, and twice again to
 stop. The service needs `input` group membership. If the log says
@@ -192,6 +222,9 @@ documentation, examples, tests, or `LICENSE`.
 6. Do not commit `.venv/`, `voices/*.onnx`, `.run/`, `.tmp/`, or `config.json`.
 7. If the user asks to stop talking or mute, call `stop_speaking` and do not
    speak again until told otherwise.
+8. Install the agent voice by default. Do not install the double-tap Ctrl
+   hotkey, and do not change the `input` group, unless the user asks for the
+   hotkey.
 
 ## Platform and privacy
 

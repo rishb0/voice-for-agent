@@ -1,62 +1,160 @@
 # voice-for-agent
 
-Output-only text-to-speech for AI agents. The agent writes text; this tool
-cleans it, speaks it, and gets out of the way. There is no microphone, no
-speech-to-text, and no realtime duplex chat.
+Output-only text-to-speech for AI agents. The agent writes its answer; this
+tool reads a short clean summary aloud and leaves the full answer on screen.
+There is no microphone, no speech-to-text, and no realtime duplex chat.
 
 - Primary engine: `edge-tts` (online, natural neural voices).
 - Offline fallback: `piper` with a local voice model.
 - Playback: `mpv`, then `ffplay`, then `paplay`/`aplay`.
-- Interfaces: a CLI, an MCP stdio server, and an optional global hotkey service.
+- Three ways to speak: an MCP tool inside the agent, a CLI, and an optional
+  double-tap Ctrl hotkey that works in any app.
 - No API keys, GPU, paid service, or cloud account.
+
+Two ways in:
+
+- Want the agent to talk in chat? Paste one prompt from [Ask your agent to
+  install it](#ask-your-agent-to-install-it) and let it do the work.
+- Want to try the command line first? Run `bash install.sh`, then
+  `bash menu.sh speak "It works."`.
 
 ## Contents
 
-1. [What you get](#what-you-get)
-2. [Requirements](#requirements)
-3. [Install](#install)
-4. [First check](#first-check)
-5. [Speak from the command line](#speak-from-the-command-line)
-6. [Double-tap Ctrl service](#double-tap-ctrl-service)
-7. [Using the service with systemctl](#using-the-service-with-systemctl)
-8. [Voices](#voices)
-9. [Configuration](#configuration)
-10. [CLI reference](#cli-reference)
-11. [MCP server](#mcp-server)
-12. [Agent rules and skill](#agent-rules-and-skill)
-13. [Update](#update)
-14. [Uninstall](#uninstall)
-15. [Files and layout](#files-and-layout)
-16. [Tests](#tests)
-17. [Troubleshooting](#troubleshooting)
-18. [Platform support](#platform-support)
-19. [Privacy and security](#privacy-and-security)
-20. [Limits](#limits)
-21. [Voice models and licensing](#voice-models-and-licensing)
-22. [Publish to GitHub](#publish-to-github)
+1. [What do you want?](#what-do-you-want)
+2. [How it works](#how-it-works)
+3. [Requirements](#requirements)
+4. [Ask your agent to install it](#ask-your-agent-to-install-it)
+5. [Install the agent voice](#install-the-agent-voice)
+6. [What is installed?](#what-is-installed)
+7. [Speak from the command line](#speak-from-the-command-line)
+8. [Add the desktop hotkey](#add-the-desktop-hotkey)
+9. [Using the service with systemctl](#using-the-service-with-systemctl)
+10. [Voices](#voices)
+11. [Configuration](#configuration)
+12. [CLI reference](#cli-reference)
+13. [MCP server](#mcp-server)
+14. [Agent rules and skill](#agent-rules-and-skill)
+15. [Update](#update)
+16. [Uninstall](#uninstall)
+17. [Files and layout](#files-and-layout)
+18. [Tests](#tests)
+19. [Troubleshooting](#troubleshooting)
+20. [Platform support](#platform-support)
+21. [Privacy and security](#privacy-and-security)
+22. [Limits](#limits)
+23. [Voice models and licensing](#voice-models-and-licensing)
+24. [Publish to GitHub](#publish-to-github)
 
-## What you get
+## What do you want?
 
-| Piece | What it does | Needs the agent open? |
+There are two parts. They are installed, checked, and removed separately.
+
+| | Agent voice | Desktop hotkey |
 |---|---|---|
-| `speak.py` | Speak text from the CLI, a file, or stdin | no |
-| MCP server | `speak` and `stop_speaking` tools inside your agent | yes |
-| Double-tap Ctrl service | Speak the selection or stop, in any app | no |
+| What you get | the agent reads short summaries aloud in chat | select text in any app, tap Ctrl twice, hear it |
+| Installed by | `bash install.sh` and an MCP registration | `bash menu.sh service install` |
+| Needs | `.venv`, a voice model, an audio player | agent voice, plus systemd and the `input` group |
+| Works with the agent closed | no | yes |
+| Only sudo step | none | `usermod -aG input` and a log out |
 
-The hotkey service and the MCP server are independent. Closing the agent does
-not break the hotkey. Stopping the hotkey service does not break chat speech.
+Three things to know before you start:
+
+1. A plain `bash install.sh` installs the **agent voice only**. Double-tap Ctrl
+   does nothing until you add the desktop hotkey.
+2. The hotkey is an add-on. Adding or removing it never downloads voices again
+   and never touches `.venv/` or `config.json`.
+3. "Global" means two different things in this project, so this README spells
+   them out: **registered for all projects** is an MCP scope, **works in every
+   app** is the hotkey.
+
+## How it works
+
+The chat path:
+
+```text
+you ask something
+      |
+      v
+agent writes the full answer ------------------> stays on your screen
+      |
+      | calls MCP tool speak("2-4 sentence summary")
+      v
+mcp_server.py   speak / stop_speaking ---------> returns "queued" at once
+      |
+      v  spawns one detached worker process
+speak.py --worker   (text arrives on stdin)
+   clean -> trim -> chunk -> synth -> play -> delete audio
+     |        |       |       |        |
+     |        |       |       |        +- mpv -> ffplay -> paplay/aplay
+     |        |       |       +- edge-tts .mp3, piper .wav if offline
+     |        |       +- about 200 chars per chunk, cut on sentences
+     |        +- 1200 chars, then "The rest is on screen."
+     +- drops code blocks, markdown, URLs, paths, hashes, tables, emoji
+```
+
+The desktop path:
+
+```text
+you select text in any app, tap Ctrl Ctrl
+      |
+      v
+hotkey.py   (systemd user service, runs for the whole session)
+   reads /dev/input/event* directly, no desktop shortcuts
+   two clean Ctrl taps inside 450 ms
+   Ctrl+C, Ctrl+V, Ctrl+Z never count
+   stores zero keystrokes
+      |
+      v
+bash menu.sh toggle
+   speaking?  --> stop
+   idle?      --> read selection (primary, then clipboard)
+                  and run the same speak.py pipeline above
+```
+
+Three doors, one engine:
+
+```text
+                +----------- shared engine (installed once) -----------+
+                |  speak.py, config.json, .venv, voices, audio player  |
+                |  .run/speech.lock   one queue                        |
+                |  .run/generation    one stop button                  |
+                +------^------------------^------------------^---------+
+                       |                  |                  |
+             MCP speak()          double-tap Ctrl       menu.sh speak
+             (lives inside        (lives without        (terminal only)
+              the agent)           the agent)
+```
+
+| Piece | Role |
+|---|---|
+| `speak.py` | the engine: clean, trim, chunk, synthesize, play, queue, stop |
+| `mcp_server.py` | exposes `speak` and `stop_speaking` to the agent over stdio |
+| `hotkey.py` | double-tap Ctrl detector, runs as a user service |
+| `menu.sh` | one entry point for people and agents: speak, status, service, test |
+| `install.sh` | idempotent setup of the shared engine, never uses sudo |
+
+Two behaviours follow from the shared engine:
+
+- Speech is serialized. A second job waits for the first unless you call `stop`.
+- There is one stop button. Double-tap Ctrl while the agent is speaking stops
+  the agent's speech, and `stop_speaking` stops speech the hotkey started.
+
+A sentence already being spoken finishes even if the agent closes, because the
+worker is spawned detached.
 
 ## Requirements
 
+Needed for both parts:
+
 - Linux with working audio output. Tested on Debian/Kali-style Linux and WSL.
-- Python 3.10–3.13. Python 3.14 is not supported by the pinned piper/onnxruntime
-  stack.
+- Python 3.10-3.13. Python 3.14 is not supported by the pinned
+  piper/onnxruntime stack.
 - One playback program: `mpv` (preferred), `ffplay` (from FFmpeg), `paplay`, or
   `aplay`.
 - Network access for the first install and for `edge-tts`. The piper fallback
   works offline after the voice model is installed.
 
-Optional, only for the double-tap Ctrl service:
+Needed only for the desktop hotkey:
 
 - `systemd` user services, available on any modern desktop Linux.
 - Membership in the `input` group, so the service can read `/dev/input`.
@@ -67,7 +165,133 @@ Optional, only for the double-tap Ctrl service:
 `install.sh` never runs `sudo`. If a system package is missing, it prints the
 `apt` command for you to run yourself.
 
-## Install
+## Ask your agent to install it
+
+These prompts are written for the agent, not for you. Paste one into any agent
+that can run shell commands: OpenCode, Claude Code, Codex, Gemini CLI, or a
+similar tool. The agent reads `SKILL.md` from the repository, installs, checks
+its own work, and reports back.
+
+Pick one block and change nothing in it. The default install folder is used, so
+there is no path to fill in.
+
+### Install the agent voice only
+
+Use this when you want the agent to talk and you do not want a keyboard
+shortcut.
+
+```text
+Set up voice-for-agent for me, agent voice only.
+
+Repository: https://github.com/rishb0/voice-for-agent.git
+
+1. Read SKILL.md in that repository first and follow it.
+2. Set TARGET to ${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent. Clone
+   the repository there if it is not there yet, then run bash install.sh from
+   that folder.
+3. Do not install the double-tap Ctrl hotkey in this run. I only want the
+   agent to be able to speak.
+4. Never use sudo. If a system package is missing, stop, show me the exact
+   command, and wait for me to run it.
+5. Register the MCP server for all projects, with absolute paths:
+   opencode mcp add voice-for-agent --global -- \
+     "$TARGET/.venv/bin/python" "$TARGET/mcp_server.py"
+   If I am not using OpenCode, register the same command the way my client
+   expects.
+6. Add the speaking rules from AGENTS.md to my global agent instructions.
+   Stay silent by default: speak only when I say speak, read aloud, say it, or
+   voice on.
+7. Run bash menu.sh status core and tell me in three lines: is CORE ready, which
+   piper voice is installed, and that I need a new session before the tools
+   appear.
+```
+
+### Install the agent voice and the hotkey
+
+Use this when you also want to select text anywhere and tap Ctrl twice.
+
+```text
+Set up voice-for-agent for me with both parts: agent voice, so you can read
+short summaries aloud in chat, and the desktop hotkey, so a double-tap of Ctrl
+speaks any text I select in any app.
+
+Repository: https://github.com/rishb0/voice-for-agent.git
+
+1. Read SKILL.md in that repository first and follow it.
+2. Set TARGET to ${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent. Clone
+   the repository there if it is not there yet, then run
+   bash install.sh --with-service from that folder.
+3. Never use sudo. If the input group or a system package is missing, stop,
+   show me the exact command, and wait for me to run it. Then tell me that I
+   must log out and back in before Ctrl Ctrl can work.
+4. Check for wl-clipboard on Wayland or xclip on X11, and show me the apt line
+   if neither is installed.
+5. Register the MCP server for all projects, with absolute paths:
+   opencode mcp add voice-for-agent --global -- \
+     "$TARGET/.venv/bin/python" "$TARGET/mcp_server.py"
+6. Add the speaking rules from AGENTS.md to my global agent instructions.
+   Stay silent by default: speak only when I say speak, read aloud, say it, or
+   voice on.
+7. Run bash menu.sh status and report the CORE and DESKTOP verdicts
+   separately, then tell me to open a new session for the tools.
+```
+
+### Add the hotkey to an existing install
+
+Use this when the agent already speaks and you want the keyboard shortcut.
+
+```text
+Add the double-tap Ctrl hotkey to my existing voice-for-agent install.
+
+The install is at ${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent. Read
+SKILL.md there first and follow the hotkey section.
+
+1. Run bash menu.sh service install from that folder.
+2. Never use sudo. If the input group is missing, show me the exact command
+   and tell me I must log out and back in before the hotkey can work.
+3. Check for wl-clipboard on Wayland or xclip on X11 and show me the apt line
+   if neither is installed.
+4. Run bash menu.sh status desktop and report the result in two lines.
+```
+
+### Check what I have
+
+Use this when something is silent, or when you are not sure which part is
+installed.
+
+```text
+Check my voice-for-agent install and tell me what I have.
+
+The install is at ${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent. If it
+is not there, say so and stop.
+
+1. Run bash menu.sh status and report the CORE and DESKTOP verdicts
+   separately, as they are printed.
+2. Run bash menu.sh test and report only the failing items.
+3. Prove audio output with: bash menu.sh speak "Voice check passed."
+4. Fix what is broken without sudo. If a sudo command is required, show it to
+   me and wait.
+```
+
+### Remove only the hotkey
+
+Use this to keep agent speech and drop the keyboard shortcut.
+
+```text
+Remove only the double-tap Ctrl hotkey from voice-for-agent.
+
+The install is at ${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent.
+
+1. Run bash menu.sh service remove from that folder.
+2. Do not uninstall the agent voice. Keep .venv, voices, config.json, and the
+   MCP registration.
+3. Run bash menu.sh status and confirm that CORE is still ready.
+```
+
+## Install the agent voice
+
+Every option here installs the shared engine and stops. None of them touches
+the hotkey, and none of them needs `sudo`.
 
 ### Option 1: clone and install
 
@@ -78,6 +302,8 @@ bash install.sh
 ```
 
 ### Option 2: install into a stable data folder
+
+This is the folder the prompts above assume.
 
 ```bash
 TARGET="${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent"
@@ -100,26 +326,13 @@ bash bootstrap.sh \
   --register-opencode
 ```
 
-Add `--with-service` to install the double-tap Ctrl service in the same run:
-
-```bash
-bash bootstrap.sh \
-  --repo https://github.com/rishb0/voice-for-agent.git \
-  --with-service
-```
-
-### Install with the hotkey service in one step
-
-```bash
-bash install.sh --with-service
-```
-
-This runs the normal install and then installs and enables the double-tap Ctrl
-user service. Without the flag, the service is not touched.
+Drop `--register-opencode` if you use a different client. Add `--with-service`
+only if you also want the hotkey; see [Add the desktop
+hotkey](#add-the-desktop-hotkey).
 
 ### What `install.sh` does
 
-1. Finds a supported Python 3.10–3.13 and checks `python3-venv`.
+1. Finds a supported Python 3.10-3.13 and checks `python3-venv`.
 2. Checks for an audio player: `mpv`, `ffplay`, `paplay`, or `aplay`.
 3. Creates a local `.venv/` if needed.
 4. Installs the pinned packages from `requirements.txt` into `.venv/`.
@@ -127,9 +340,9 @@ user service. Without the flag, the service is not touched.
    `en_US-ljspeech-high`.
 6. Downloads the piper `.onnx` model and `.onnx.json` config into `voices/`.
 7. Runs the smoke tests.
-8. With `--with-service`, installs and enables
-   `voice-for-agent-hotkey.service`.
-9. Exits non-zero if a required step fails.
+8. With `--with-service`, installs and enables the hotkey user service.
+9. Prints which parts are now installed and exits non-zero if a required step
+   fails.
 
 It is idempotent: running it again repairs the install. It does not run `sudo`,
 install system packages, or change the system Python.
@@ -140,28 +353,92 @@ If `python3-venv` or an audio player is missing, install it and rerun:
 sudo apt update && sudo apt install -y python3 python3-venv mpv ffmpeg
 ```
 
-## First check
+### Register the MCP server
+
+The agent needs one registration to see the tools. OpenCode, for all projects,
+from the install folder:
+
+```bash
+TARGET="${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent"
+opencode mcp add voice-for-agent --global -- \
+  "$TARGET/.venv/bin/python" "$TARGET/mcp_server.py"
+```
+
+Other clients are covered in [MCP server](#mcp-server). Without a registration
+the engine still works from the CLI; only the in-chat tools are missing.
+
+## What is installed?
+
+One command answers that, and it answers for each part separately:
 
 ```bash
 bash menu.sh status
 ```
 
-This checks the virtualenv, packages, piper voice model, audio player, config
-file, MCP import, `input` group membership, and the hotkey service state.
+A core-only install looks like this. This is a healthy result:
 
-Speak one sentence:
+```text
+CORE (agent voice)
+PASS: virtualenv Python 3.11.15
+PASS: Python packages
+PASS: piper voice: en_US-ljspeech-high
+PASS: audio player: mpv
+PASS: config.json
+PASS: MCP server imports
+INFO: MCP registered for: opencode (all projects)
+INFO: speech: idle
+CORE: ready
 
-```bash
-bash menu.sh speak "Build finished. All tests passed."
+DESKTOP (double-tap Ctrl)
+INFO: service: not installed
+      add it with: bash menu.sh service install
+DESKTOP: not installed
+
+STATUS: core ready, desktop hotkey not installed
 ```
 
-Stop it:
+Read the verdicts, not the individual lines:
+
+| Verdict | Meaning |
+|---|---|
+| `CORE: ready` | the agent and the CLI can speak |
+| `CORE: needs attention` | a required piece is missing; the `FAIL` lines name it |
+| `DESKTOP: not installed` | no hotkey. Normal after a plain install, not an error |
+| `DESKTOP: needs attention` | the hotkey is installed but cannot work yet; fix the `FAIL` lines |
+| `DESKTOP: ready` | double-tap Ctrl works |
+
+There are four common states:
+
+| State | `CORE` | `DESKTOP` |
+|---|---|---|
+| Nothing installed yet | `needs attention` | `not installed` |
+| Agent voice only, the normal case | `ready` | `not installed` |
+| Hotkey added, not yet in the `input` group | `ready` | `needs attention` |
+| Everything working | `ready` | `ready` |
+
+Check one part only, which is what the prompts use:
 
 ```bash
-bash menu.sh stop
+bash menu.sh status core
+bash menu.sh status desktop
+```
+
+The exit code follows the part you asked about. `status` and `status core` fail
+only for core problems, because a missing or broken hotkey must not fail a
+working core-only setup. `status desktop` fails when the hotkey is installed and
+broken.
+
+Two more checks are worth knowing:
+
+```bash
+bash menu.sh speaking    # speaking or idle
+bash menu.sh test        # full smoke test
 ```
 
 ## Speak from the command line
+
+This works without the agent and without the hotkey. It needs only the shared
+engine, so it is the fastest way to check that audio output works.
 
 ```bash
 bash menu.sh speak "Deployment finished. Two tests failed."   # wait until done
@@ -212,16 +489,29 @@ If the hotkey keeps speaking old text, force one source in `config.json`:
 { "selection_source": "clipboard" }
 ```
 
-## Double-tap Ctrl service
+## Add the desktop hotkey
 
-This is a small background service that reads Ctrl presses from `/dev/input`.
-It does not use GNOME custom shortcuts, which are unreliable on Wayland.
+This part is optional. It is the only part that lives outside the install
+folder, and the only part that needs `sudo`. It requires the agent voice to be
+installed first, because it calls the same engine.
+
+What it adds: select text in any app, tap `Ctrl` twice, and hear it. Tap twice
+again while speaking to stop.
 
 Install it once:
 
 ```bash
 bash menu.sh service install
 ```
+
+Or install the agent voice and the hotkey in one run:
+
+```bash
+bash install.sh --with-service
+```
+
+This is a small background service that reads Ctrl presses from `/dev/input`.
+It does not use GNOME custom shortcuts, which are unreliable on Wayland.
 
 Use it:
 
@@ -244,6 +534,15 @@ Log out and back in afterwards, then check:
 
 ```bash
 id -nG | tr ' ' '\n' | grep -x input
+```
+
+Until you do that, `bash menu.sh status` reports `DESKTOP: needs attention`.
+That is the expected state after installing the hotkey, not a broken install.
+
+To remove only the hotkey and keep agent speech:
+
+```bash
+bash menu.sh service remove
 ```
 
 ## Using the service with systemctl
@@ -511,10 +810,16 @@ does not open a network port.
 
 ### OpenCode
 
+Register for all projects, with absolute paths:
+
 ```bash
-opencode mcp add voice-for-agent -- \
-  "$PWD/.venv/bin/python" "$PWD/mcp_server.py"
+TARGET="${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent"
+opencode mcp add voice-for-agent --global -- \
+  "$TARGET/.venv/bin/python" "$TARGET/mcp_server.py"
 ```
+
+Drop `--global` to register only for the project you are in. Registration does
+not change any file inside the install folder.
 
 Or use the manual V2 configuration in `examples/opencode.jsonc`:
 
@@ -539,8 +844,9 @@ Or use the manual V2 configuration in `examples/opencode.jsonc`:
 ### Claude Code
 
 ```bash
+TARGET="${XDG_DATA_HOME:-$HOME/.local/share}/voice-for-agent"
 claude mcp add --scope user voice-for-agent -- \
-  "$PWD/.venv/bin/python" "$PWD/mcp_server.py"
+  "$TARGET/.venv/bin/python" "$TARGET/mcp_server.py"
 ```
 
 The same command is in `examples/claude-code.sh`.
@@ -600,6 +906,17 @@ bash install.sh
 `config.json`, `voices/`, and `.run/` are untouched by `git pull`.
 
 ## Uninstall
+
+The two parts are removed separately.
+
+Remove only the desktop hotkey and keep agent speech. This keeps `.venv/`,
+`voices/`, `config.json`, and the MCP registration:
+
+```bash
+bash menu.sh service remove
+```
+
+Remove everything, including the hotkey unit:
 
 Preview what will be removed:
 
@@ -718,49 +1035,14 @@ The smoke test checks:
 
 ## Troubleshooting
 
-Start here:
+Start with the verdicts, then read only the section for the part that failed:
 
 ```bash
 bash menu.sh status
 bash menu.sh log
-systemctl --user status voice-for-agent-hotkey.service
 ```
 
-### Service problems
-
-**`Unit voice-for-agent-hotkey.service could not be found`** — the unit is not
-installed. Run `bash menu.sh service install`.
-
-**Service is `active` but double-tap Ctrl does nothing** — check group access and
-the log:
-
-```bash
-id -nG | tr ' ' '\n' | grep -x input
-bash menu.sh log 20
-journalctl --user -u voice-for-agent-hotkey.service -n 30 --no-pager
-```
-
-The log line `hotkey: watching N input device(s)` means it found keyboards. If it
-says `no readable /dev/input devices`, add yourself to the `input` group and log
-out and back in.
-
-**Double-tap works, but nothing is spoken** — the selection may be empty. The
-daemon falls back to the clipboard. Check that `xclip` or `wl-clipboard` is
-installed, and look at `.run/speak.log` for `speak-selection` lines.
-
-**Double-tap speaks old text** — the app put the new selection in the clipboard
-while the X11 primary selection stayed stale. Install `wl-clipboard` on Wayland,
-or set `"selection_source": "clipboard"` in `config.json`. The log line
-`speak-selection: N chars via ... (mode=...)` shows which source was used.
-
-**Service dies after a crash** — `Restart=on-failure` with `RestartSec=5` brings
-it back automatically. Confirm with `systemctl --user status`.
-
-**Service does not start at login** — enable it:
-
-```bash
-systemctl --user enable voice-for-agent-hotkey.service
-```
+If you installed the agent voice only, you can skip the desktop hotkey section.
 
 ### Speech problems
 
@@ -805,6 +1087,42 @@ and `python3-venv`. Python 3.14 is intentionally rejected by the piper stack.
 **A queued job will not stop** — run `./.venv/bin/python speak.py stop`. If a
 stale process remains, inspect it with `ps -ef | grep speak.py` before killing
 anything.
+
+### Desktop hotkey problems
+
+**`Unit voice-for-agent-hotkey.service could not be found`** — the unit is not
+installed. Run `bash menu.sh service install`.
+
+**Service is `active` but double-tap Ctrl does nothing** — check group access and
+the log:
+
+```bash
+id -nG | tr ' ' '\n' | grep -x input
+bash menu.sh log 20
+journalctl --user -u voice-for-agent-hotkey.service -n 30 --no-pager
+```
+
+The log line `hotkey: watching N input device(s)` means it found keyboards. If it
+says `no readable /dev/input devices`, add yourself to the `input` group and log
+out and back in.
+
+**Double-tap works, but nothing is spoken** — the selection may be empty. The
+daemon falls back to the clipboard. Check that `xclip` or `wl-clipboard` is
+installed, and look at `.run/speak.log` for `speak-selection` lines.
+
+**Double-tap speaks old text** — the app put the new selection in the clipboard
+while the X11 primary selection stayed stale. Install `wl-clipboard` on Wayland,
+or set `"selection_source": "clipboard"` in `config.json`. The log line
+`speak-selection: N chars via ... (mode=...)` shows which source was used.
+
+**Service dies after a crash** — `Restart=on-failure` with `RestartSec=5` brings
+it back automatically. Confirm with `systemctl --user status`.
+
+**Service does not start at login** — enable it:
+
+```bash
+systemctl --user enable voice-for-agent-hotkey.service
+```
 
 ## Platform support
 

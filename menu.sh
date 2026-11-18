@@ -118,7 +118,9 @@ Usage:
   bash menu.sh stop               Stop speech and clear the queue
   bash menu.sh speaking           Check if speech is currently playing
   bash menu.sh log                Show recent speech activity and errors
-  bash menu.sh status             Check the installation and audio setup
+  bash menu.sh status             Check both parts, with a verdict for each
+  bash menu.sh status core        Check the agent voice only
+  bash menu.sh status desktop     Check the double-tap Ctrl hotkey only
   bash menu.sh voices             List edge and installed piper voices
   bash menu.sh test               Run the smoke tests
   bash menu.sh config             Create config.json if needed and print its path
@@ -127,8 +129,9 @@ Usage:
   bash menu.sh uninstall --yes    Remove generated files without prompting
   bash menu.sh help               Show this help
 
-All commands operate on this folder. Only the optional double-tap Ctrl service
-is installed outside it, as a user login service.
+There are two parts: the agent voice (this folder) and the optional
+double-tap Ctrl hotkey (a user login service). Install and remove them
+separately. A plain install.sh gives you the agent voice only.
 EOF
 }
 
@@ -140,13 +143,38 @@ require_venv() {
   fi
 }
 
-status() {
+# MCP registration lives in each client's own config, so this is a best-effort
+# lookup. It only prints an INFO line and never fails the check.
+mcp_registered_clients() {
+  local marker="$ROOT/mcp_server.py"
+  local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+  local out=""
+  local entry label file
+
+  for entry in \
+    "opencode (all projects)|$config_home/opencode/opencode.json" \
+    "opencode (all projects)|$config_home/opencode/opencode.jsonc" \
+    "Claude Code|$HOME/.claude.json" \
+    "Gemini CLI|$HOME/.gemini/settings.json"; do
+    label="${entry%%|*}"
+    file="${entry#*|}"
+    case "$out" in
+      *"$label"*) continue ;;
+    esac
+    if [ -f "$file" ] && grep -Fq "$marker" "$file" 2>/dev/null; then
+      out="${out:+$out, }$label"
+    fi
+  done
+  printf '%s' "$out"
+}
+
+status_core() {
   local ok=0
   local voice="$DEFAULT_VOICE"
   local player=""
+  local candidate=""
 
-  echo "voice-for-agent status"
-  echo "folder: $ROOT"
+  echo "CORE (agent voice)"
 
   if [ -x "$PY" ]; then
     echo "PASS: virtualenv Python $("$PY" -c 'import platform; print(platform.python_version())' 2>/dev/null)"
@@ -208,57 +236,156 @@ print(value.strip() if isinstance(value, str) and value.strip() else "en_US-ljsp
     ok=1
   fi
 
+  local clients
+  clients="$(mcp_registered_clients)"
+  if [ -n "$clients" ]; then
+    echo "INFO: MCP registered for: $clients"
+  else
+    echo "INFO: MCP not registered in a known client; chat speech needs it"
+  fi
+
   if [ -x "$PY" ]; then
     echo "INFO: speech: $("$PY" "$SPEAK" --is-speaking 2>/dev/null || echo unknown)"
   fi
 
-  if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx input; then
-    echo "PASS: input group (double-tap Ctrl can read the keyboard)"
-  else
-    echo "WARN: not in the input group; double-tap Ctrl cannot read the keyboard"
-  fi
-
-  if [ -n "${WAYLAND_DISPLAY:-}" ] && ! command -v wl-paste >/dev/null 2>&1; then
-    echo "WARN: Wayland session without wl-clipboard; selections from Wayland apps"
-    echo "      may not be readable. Install it: sudo apt install -y wl-clipboard"
-  elif command -v wl-paste >/dev/null 2>&1; then
-    echo "PASS: wl-clipboard (native Wayland selections)"
-  elif command -v xclip >/dev/null 2>&1; then
-    echo "PASS: xclip (X11 selections)"
-  else
-    echo "WARN: no clipboard tool; install wl-clipboard or xclip"
-  fi
-
-  if command -v systemctl >/dev/null 2>&1; then
-    local hotkey_state
-    hotkey_state="$(systemctl --user is-active voice-for-agent-hotkey.service 2>/dev/null || true)"
-    if [ -n "$hotkey_state" ]; then
-      echo "INFO: hotkey: $hotkey_state"
-    else
-      echo "INFO: hotkey: not installed (bash menu.sh hotkey install)"
-    fi
-    if unit_installed; then
-      if unit_matches_root; then
-        echo "PASS: hotkey unit points at this checkout"
-      else
-        echo "FAIL: hotkey unit points at a different path"
-        echo "      fix: bash menu.sh service install"
-        ok=1
-      fi
-    fi
-  fi
-
-  echo
   if [ "$ok" -eq 0 ]; then
-    echo "STATUS: ready"
+    echo "CORE: ready"
   else
-    echo "STATUS: needs attention"
+    echo "CORE: needs attention"
   fi
   return "$ok"
 }
 
-install_cmd() {
-  bash "$ROOT/install.sh"
+# Set by status_desktop so status() can name the desktop verdict precisely.
+DESKTOP_STATE="missing"
+
+status_desktop() {
+  local ok=0
+  local state=""
+
+  DESKTOP_STATE="missing"
+  echo "DESKTOP (double-tap Ctrl)"
+
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "INFO: systemctl not found; the hotkey needs systemd user services"
+    echo "DESKTOP: not installed"
+    return 0
+  fi
+
+  if ! unit_installed; then
+    echo "INFO: service: not installed"
+    echo "      add it with: bash menu.sh service install"
+    echo "DESKTOP: not installed"
+    return 0
+  fi
+
+  DESKTOP_STATE="attention"
+
+  if [ ! -x "$PY" ]; then
+    echo "FAIL: agent voice is not installed; the hotkey has no engine"
+    echo "      fix: bash menu.sh install"
+    ok=1
+  fi
+
+  state="$(systemctl --user is-active "$UNIT_NAME" 2>/dev/null || true)"
+  if [ "$state" = "active" ]; then
+    echo "PASS: service: active"
+  else
+    echo "FAIL: service: ${state:-unknown}"
+    echo "      fix: bash menu.sh service restart; logs: bash menu.sh service logs"
+    ok=1
+  fi
+
+  if unit_matches_root; then
+    echo "PASS: unit points at this checkout"
+  else
+    echo "FAIL: unit points at a different path"
+    echo "      fix: bash menu.sh service install"
+    ok=1
+  fi
+
+  if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx input; then
+    echo "PASS: input group"
+  else
+    echo "FAIL: not in the input group; the service cannot read the keyboard"
+    echo "      fix: sudo usermod -aG input \"\$USER\", then log out and back in"
+    ok=1
+  fi
+
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && ! command -v wl-paste >/dev/null 2>&1; then
+    echo "FAIL: Wayland session without wl-clipboard"
+    echo "      fix: sudo apt install -y wl-clipboard"
+    ok=1
+  elif command -v wl-paste >/dev/null 2>&1; then
+    echo "PASS: clipboard: wl-clipboard"
+  elif command -v xclip >/dev/null 2>&1; then
+    echo "PASS: clipboard: xclip"
+  else
+    echo "FAIL: no clipboard tool; install wl-clipboard or xclip"
+    ok=1
+  fi
+
+  if [ "$ok" -eq 0 ]; then
+    DESKTOP_STATE="ready"
+    echo "DESKTOP: ready"
+  else
+    echo "DESKTOP: needs attention"
+  fi
+  return "$ok"
+}
+
+status() {
+  local target="${1:-all}"
+  local core=0
+  local desktop=0
+
+  echo "voice-for-agent status"
+  echo "folder: $ROOT"
+  echo
+
+  case "$target" in
+    all)
+      status_core || core=1
+      echo
+      status_desktop || desktop=1
+      echo
+      if [ "$core" -ne 0 ]; then
+        echo "STATUS: needs attention"
+      elif [ "$DESKTOP_STATE" = "ready" ]; then
+        echo "STATUS: core ready, desktop ready"
+      elif [ "$DESKTOP_STATE" = "attention" ]; then
+        echo "STATUS: core ready, desktop hotkey needs attention"
+      else
+        echo "STATUS: core ready, desktop hotkey not installed"
+      fi
+      # A missing or broken hotkey never fails a core-only install.
+      return "$core"
+      ;;
+    core)
+      status_core || core=1
+      echo
+      if [ "$core" -eq 0 ]; then
+        echo "STATUS: core ready"
+      else
+        echo "STATUS: needs attention"
+      fi
+      return "$core"
+      ;;
+    desktop)
+      status_desktop || desktop=1
+      echo
+      case "$DESKTOP_STATE" in
+        ready) echo "STATUS: desktop ready" ;;
+        attention) echo "STATUS: desktop hotkey needs attention" ;;
+        *) echo "STATUS: desktop hotkey not installed" ;;
+      esac
+      return "$desktop"
+      ;;
+    *)
+      echo "Usage: bash menu.sh status [core|desktop]" >&2
+      return 2
+      ;;
+  esac
 }
 
 speak_cmd() {
@@ -715,7 +842,7 @@ case "${1:-menu}" in
   stop) shift; stop_cmd "$@" ;;
   speaking) shift; speaking_cmd ;;
   log) shift; log_cmd "$@" ;;
-  status) shift; status ;;
+  status) shift; status "$@" ;;
   voices) shift; voices_cmd ;;
   test) shift; test_cmd ;;
   config) shift; config_cmd "$@" ;;

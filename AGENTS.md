@@ -11,6 +11,11 @@ For the double-tap Ctrl hotkey service, use `systemctl --user`:
 systemctl --user start|stop|restart|status voice-for-agent-hotkey.service
 ```
 
+There are two parts: the agent voice (MCP tools and CLI) and the desktop hotkey
+(a systemd user service). Install, check, and remove them separately. Never
+install the hotkey, run sudo, or change the input group unless the user asks for
+it.
+
 Do not edit the unit in `~/.config/systemd/user/` by hand. Change
 `systemd/voice-for-agent-hotkey.service.in` and rerun
 `bash menu.sh service install`.
@@ -29,4 +34,5 @@ Default: do not speak unless the user asks.
 - Do not read code, commands, paths, or long lists aloud. Say what they are.
 - Do not send secrets or private data through edge-tts.
 
-Check the audio state with `bash menu.sh speaking`.
+Check the audio state with `bash menu.sh speaking`. Check what is installed with
+`bash menu.sh status`.

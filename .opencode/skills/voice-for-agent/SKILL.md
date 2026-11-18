@@ -14,6 +14,16 @@ speech-to-text, or realtime duplex chat.
 The full user guide is `README.md` in the repository root. The operations guide
 is `AGENT_GUIDE.md`. This file is the short path for an agent.
 
+## Two parts, install only what was asked
+
+- **Agent voice**: `speak` and `stop_speaking` in chat, plus the CLI. Installed
+  by `bash install.sh` and one MCP registration.
+- **Desktop hotkey**: select text anywhere, tap Ctrl twice, hear it. Installed
+  by `bash menu.sh service install` or `bash install.sh --with-service`.
+
+`bash install.sh` on its own installs the agent voice only. Do not add the
+hotkey, run `sudo`, or change the `input` group unless the user asks for it.
+
 ## Requirements
 
 - Linux or WSL, with audio output.
@@ -39,13 +49,16 @@ bash install.sh
 bash menu.sh status
 ```
 
+That installs the agent voice only. Add `--with-service` to `install.sh` only if
+the user also wants the hotkey.
+
 Or, from a checkout:
 
 ```bash
 bash bootstrap.sh --repo https://github.com/rishb0/voice-for-agent.git
 ```
 
-The bootstrap can also register the MCP server globally in OpenCode:
+The bootstrap can also register the MCP server for all OpenCode projects:
 
 ```bash
 bash bootstrap.sh \
@@ -82,13 +95,17 @@ bash menu.sh stop
 Status and diagnostics:
 
 ```bash
-bash menu.sh status
-bash menu.sh speaking
+bash menu.sh status           # CORE and DESKTOP verdicts, separately
+bash menu.sh status core      # agent voice only
+bash menu.sh status desktop   # hotkey only
+bash menu.sh speaking         # is audio playing right now
 bash menu.sh log
 bash menu.sh voices
 bash menu.sh test
 bash menu.sh config
 ```
+
+`DESKTOP: not installed` is normal after a plain install and is not an error.
 
 ## Double-tap Ctrl service
 
@@ -165,6 +182,8 @@ bash menu.sh uninstall --yes --keep-voices --keep-config
 8. Do not edit the generated unit in `~/.config/systemd/user/` by hand. Change
    `systemd/voice-for-agent-hotkey.service.in` and rerun
    `bash menu.sh service install`.
+9. Do not install the hotkey, run `sudo`, or change the `input` group unless
+   the user asks for the hotkey.
 
 ## Platform and privacy
 
@@ -185,13 +204,14 @@ bash menu.sh uninstall --yes --keep-voices --keep-config
 - Spoken limit: `1200` characters
 - License: MIT
 
-## Chat speech vs global hotkey
+## Chat speech vs the desktop hotkey
 
 - Chat `speak` comes from the MCP server, so it only works while the agent
   client is running.
 - The double-tap Ctrl service is a systemd user unit and works in every app.
 
 Stopping the hotkey service does not break chat speech, and closing the agent
-does not break the hotkey.
+does not break the hotkey. They share one engine, one queue, and one stop, so
+either one can stop the other's speech.
 
 Voices are synthetic. Never describe them as a real person's voice.

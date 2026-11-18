@@ -171,4 +171,26 @@ if [ "$WITH_SERVICE" -eq 1 ]; then
   fi
 fi
 
+echo
+echo "Installed: agent voice (the shared engine)"
+echo "  speak:  bash menu.sh speak \"Build finished.\""
+echo "  agent:  register the MCP server, see README.md"
+UNIT_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/voice-for-agent-hotkey.service"
+if [ "$WITH_SERVICE" -eq 1 ]; then
+  echo "Installed: desktop hotkey (double-tap Ctrl)"
+  if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx input; then
+    echo "  input group: OK"
+  else
+    echo "  input group: MISSING, so the hotkey cannot read the keyboard yet"
+    echo "  run: sudo usermod -aG input \"\$USER\" then log out and back in"
+  fi
+elif [ -f "$UNIT_PATH" ] && grep -Fq "$ROOT/hotkey.py" "$UNIT_PATH" 2>/dev/null; then
+  echo "Desktop hotkey: already installed, untouched by this run"
+  echo "  remove it with: bash menu.sh service remove"
+else
+  echo "Not installed: desktop hotkey (double-tap Ctrl)"
+  echo "  add it later with: bash menu.sh service install"
+fi
+echo
+echo "Check both parts with: bash menu.sh status"
 echo "PASS: install complete"

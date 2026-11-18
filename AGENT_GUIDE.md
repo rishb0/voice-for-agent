@@ -18,12 +18,15 @@ run, repair, and remove the tool without guessing commands.
 7. Read `AGENTS.md` for how to speak. Read this file for how to operate.
 8. Keep the full answer on screen. Speak only when the user asks or after
    "voice on".
+9. There are two parts: the agent voice and the desktop hotkey. `bash menu.sh
+   install` installs the agent voice only. Do not install the hotkey, run
+   `sudo`, or change the `input` group unless the user asks for the hotkey.
 
 ## Intent map
 
 | User says | Run |
 |---|---|
-| "install", "set up", "repair" | `bash menu.sh install` |
+| "install", "set up", "repair" | `bash menu.sh install` (agent voice only) |
 | "remove", "uninstall", "delete it" | `bash menu.sh uninstall` (confirm first) |
 | "speak", "say it", "read this aloud" | MCP tool `speak`, or `bash menu.sh speak "text"` |
 | "speak in background" | MCP tool `speak`, or `bash menu.sh async "text"` |
@@ -43,7 +46,9 @@ run, repair, and remove the tool without guessing commands.
 | "stop", "mute", "stop talking" | MCP tool `stop_speaking`, or `bash menu.sh stop` |
 | "is it speaking?" | `bash menu.sh speaking` |
 | "show speech log" | `bash menu.sh log` |
-| "status", "is it working?" | `bash menu.sh status` |
+| "status", "is it working?" | `bash menu.sh status` (both parts, two verdicts) |
+| "does chat speech work?" | `bash menu.sh status core` |
+| "does the hotkey work?" | `bash menu.sh status desktop` |
 | "list voices" | `bash menu.sh voices` |
 | "test it" | `bash menu.sh test` |
 | "show menu" | `bash menu.sh` |
@@ -83,6 +88,10 @@ bash bootstrap.sh \
 
 `--with-service` also installs and enables the double-tap Ctrl unit, so one
 command gives you the CLI, the MCP server, and the hotkey service.
+
+Plain `bash install.sh` installs the agent voice only: the CLI and the MCP
+server. The hotkey is never touched without `--with-service` or an explicit
+`bash menu.sh service install`.
 
 To install the double-tap Ctrl service at the same time:
 
@@ -178,7 +187,7 @@ bash menu.sh stop
 Do not read code, commands, paths, or long lists aloud. Say what they are
 instead. The full detailed answer stays on screen.
 
-### Chat speech vs the global hotkey
+### Chat speech vs the desktop hotkey
 
 Two separate pieces:
 
@@ -187,8 +196,9 @@ Two separate pieces:
 - `voice-for-agent-hotkey.service` is a systemd user unit that listens for a
   double Ctrl tap. It works in every app, with or without the agent open.
 
-Stopping the hotkey service does not break chat `speak`. Stopping the agent does
-not break the hotkey.
+`install.sh` installs the first only. Stopping the hotkey service does not break
+chat `speak`. Stopping the agent does not break the hotkey. Both share one
+engine, one queue, and one stop command, so either can stop the other's speech.
 
 ## The hotkey service
 
@@ -260,12 +270,26 @@ a real person. Never claim a voice is a real person's voice.
 ## Status and tests
 
 ```bash
-bash menu.sh status
+bash menu.sh status           # both parts, one verdict each
+bash menu.sh status core      # agent voice only
+bash menu.sh status desktop   # hotkey only
 bash menu.sh test
 ```
 
-`status` checks the virtualenv, packages, voice model, audio player, config
-JSON, MCP import, `input` group access, and hotkey service state. `test` runs:
+`status` prints two blocks and reads them separately:
+
+- `CORE:` covers the virtualenv, packages, voice model, audio player, config
+  JSON, and MCP import. `CORE: ready` means chat and CLI speech work.
+- `DESKTOP:` covers the hotkey unit, its path, `input` group access, and the
+  clipboard tool. `DESKTOP: not installed` is a normal result after a plain
+  install and is not an error.
+
+The exit code follows the part checked. `status` and `status core` fail only for
+core problems. `status desktop` fails when the hotkey is installed and broken.
+Report the two verdicts to the user as printed; do not merge them into one
+pass/fail. `bash menu.sh speaking` reports only whether audio is playing now.
+
+`test` runs:
 
 1. edge-tts audio (network);
 2. piper audio (offline);
@@ -336,7 +360,17 @@ bash menu.sh status
 
 ## Remove: what it does
 
-`bash menu.sh uninstall` calls `uninstall.sh`. It removes:
+The two parts are removed separately. To remove only the hotkey and keep agent
+speech, use:
+
+```bash
+bash menu.sh service remove
+```
+
+That stops and disables the unit, deletes it, and reloads systemd. It does not
+touch `.venv/`, `voices/`, `config.json`, or the MCP registration.
+
+`bash menu.sh uninstall` calls `uninstall.sh` and removes everything:
 
 - `.venv/`
 - `voices/` (unless `--keep-voices`)

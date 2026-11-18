@@ -126,9 +126,10 @@ fi
 cat <<EOF
 
 Installed: $SOURCE_DIR
+Parts:     agent voice$([ "$WITH_SERVICE" -eq 1 ] && echo " and desktop hotkey")
 Speak:     "$SOURCE_DIR/menu.sh" speak "Build finished. All tests passed."
 Status:    "$SOURCE_DIR/menu.sh" status
 Stop:      "$SOURCE_DIR/menu.sh" stop
 Remove:    "$SOURCE_DIR/menu.sh" uninstall
-
+Hotkey:    "$SOURCE_DIR/menu.sh" service install   (add it later)
 EOF
